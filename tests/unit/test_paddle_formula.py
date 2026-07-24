@@ -172,6 +172,22 @@ def test_formula_engine_uses_local_official_pipeline_configuration(tmp_path):
     }
 
 
+def test_formula_engine_converts_cuda_device_for_paddle_pipeline(tmp_path):
+    from app.engines.paddle_formula import PaddleFormulaEngine
+
+    formula_settings, ocr_settings = build_settings(tmp_path)
+    ocr_settings = ocr_settings.model_copy(update={"device": "cuda:2"})
+    captured = {}
+
+    PaddleFormulaEngine(
+        formula_settings,
+        ocr_settings,
+        pipeline_factory=lambda **kwargs: captured.update(kwargs) or FakePipeline([]),
+    )
+
+    assert captured["device"] == "gpu:2"
+
+
 def test_formula_engine_converts_latex_region_and_detection_score(tmp_path):
     from app.engines.paddle_formula import PaddleFormulaEngine
 

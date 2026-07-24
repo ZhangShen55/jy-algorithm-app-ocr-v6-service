@@ -8,6 +8,7 @@ port = 8866
 workers = 1
 
 [ocr]
+# 可选值：cpu、cuda:<容器逻辑编号>、npu:<容器逻辑编号>
 device = "cpu"
 detection_model_dir = "models/PP-OCRv6_medium_det"
 recognition_model_dir = "models/PP-OCRv6_medium_rec"

@@ -28,8 +28,8 @@ def test_load_settings_resolves_paths_from_config_directory(settings_file):
     ("raw", "expected"),
     [
         ("cpu", ("cpu", None)),
-        ("gpu:0", ("gpu", 0)),
-        ("gpu:12", ("gpu", 12)),
+        ("cuda:0", ("cuda", 0)),
+        ("cuda:12", ("cuda", 12)),
         ("npu:0", ("npu", 0)),
     ],
 )
@@ -37,7 +37,10 @@ def test_parse_device_accepts_supported_values(raw, expected):
     assert parse_device(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["gpu", "npu", "gpu:-1", "cuda:0", "gpu:a", ""])
+@pytest.mark.parametrize(
+    "raw",
+    ["gpu", "npu", "cuda:-1", "gpu:0", "cuda:a", ""],
+)
 def test_parse_device_rejects_unsupported_values(raw):
     with pytest.raises(ConfigurationError, match="device"):
         parse_device(raw)

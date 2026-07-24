@@ -75,7 +75,7 @@ Apple Silicon 运行该 x86_64 镜像时追加 `--platform linux/amd64`。该方
 
 ```toml
 [ocr]
-device = "gpu:2"
+device = "cuda:2"
 ```
 
 ```bash
@@ -106,7 +106,7 @@ docker run -d \
   jy-ocr-v6-service:3.0
 ```
 
-此时物理 GPU 2 通常映射为容器逻辑 GPU 0，因此配置通常写 `device = "gpu:0"`。最终编号以容器内 `nvidia-smi -L` 为准。
+此时物理 GPU 2 通常映射为容器逻辑 GPU 0，因此配置通常写 `device = "cuda:0"`。最终编号以容器内 `nvidia-smi -L` 为准。应用会在调用 PaddleOCR 和公式流水线时将 `cuda:<编号>` 转换为 Paddle 使用的 `gpu:<编号>`。
 
 ## NPU 镜像
 

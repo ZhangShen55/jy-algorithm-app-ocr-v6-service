@@ -13,7 +13,7 @@ from app.core.model_verification import (
     ModelVerificationError,
     verify_configured_models,
 )
-from app.core.settings import OCRSettings, parse_device
+from app.core.settings import OCRSettings, parse_device, to_paddle_device
 from app.engines.base import EngineResult
 
 
@@ -73,7 +73,7 @@ class PaddleOCRV6Engine:
                 text_det_thresh=detection.threshold,
                 text_det_box_thresh=detection.box_threshold,
                 text_det_unclip_ratio=detection.unclip_ratio,
-                device=settings.device,
+                device=to_paddle_device(settings.device),
                 enable_hpi=settings.enable_hpi,
                 enable_mkldnn=settings.enable_mkldnn,
                 cpu_threads=settings.cpu_threads,
@@ -108,7 +108,7 @@ class PaddleOCRV6Engine:
         if kind == "cpu":
             return
 
-        if kind == "gpu":
+        if kind == "cuda":
             try:
                 available = (
                     paddle_module.device.is_compiled_with_cuda()

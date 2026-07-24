@@ -25,7 +25,7 @@ def _format_duration(seconds: int) -> str:
 
 
 def _gpu_usage(device: str) -> dict:
-    if not device.startswith("gpu:"):
+    if not device.startswith("cuda:"):
         return {"status": "unavailable", "message": "当前设备未使用 NVIDIA GPU"}
     index = device.split(":", maxsplit=1)[1]
     try:

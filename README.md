@@ -124,7 +124,7 @@ CPU 与 NVIDIA GPU 共用 `docker/Dockerfile`，Ascend NPU 使用 `docker/Docker
 
 - 普通 OCR 固定使用项目内 `PP-OCRv6_medium_det` 和 `PP-OCRv6_medium_rec`；公式能力固定使用项目内 `PP-DocLayout_plus-L` 和 `PP-FormulaNet_plus-M`。
 - 模型缺失或摘要不一致时不得部署，运行时不自动下载模型。
-- `cpu`、`gpu:<编号>`、`npu:<编号>` 共用业务代码；设备不可用时启动失败，不回退 CPU。
+- `cpu`、`cuda:<编号>`、`npu:<编号>` 共用业务代码；设备不可用时启动失败，不回退 CPU。NVIDIA 配置会在引擎适配层转换为 Paddle 使用的 `gpu:<编号>`。
 - 默认单 worker、单引擎实例。扩容优先增加容器实例。
 - 修改接口前先运行契约测试；响应中的每个 `value[i]` 必须保持为 JSON 字符串，并与 `key[i]` 对应。
 

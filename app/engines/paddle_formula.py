@@ -13,7 +13,7 @@ from app.core.model_verification import (
     ModelVerificationError,
     verify_configured_models,
 )
-from app.core.settings import FormulaSettings, OCRSettings
+from app.core.settings import FormulaSettings, OCRSettings, to_paddle_device
 from app.engines.base import FormulaEngineResult
 
 
@@ -67,7 +67,7 @@ class PaddleFormulaEngine:
                 use_layout_detection=True,
                 use_doc_orientation_classify=False,
                 use_doc_unwarping=False,
-                device=ocr_settings.device,
+                device=to_paddle_device(ocr_settings.device),
                 enable_hpi=ocr_settings.enable_hpi,
                 enable_mkldnn=ocr_settings.enable_mkldnn,
                 cpu_threads=ocr_settings.cpu_threads,

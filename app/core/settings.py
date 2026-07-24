@@ -13,19 +13,26 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
 
 
-DEVICE_PATTERN = re.compile(r"^(cpu|gpu:(\d+)|npu:(\d+))$")
+DEVICE_PATTERN = re.compile(r"^(cpu|cuda:(\d+)|npu:(\d+))$")
 
 
 def parse_device(raw: str) -> tuple[str, int | None]:
     match = DEVICE_PATTERN.fullmatch(raw)
     if not match:
         raise ConfigurationError(
-            "ocr.device 必须是 cpu、gpu:<非负整数> 或 npu:<非负整数>"
+            "ocr.device 必须是 cpu、cuda:<非负整数> 或 npu:<非负整数>"
         )
     if raw == "cpu":
         return "cpu", None
     kind, index = raw.split(":", maxsplit=1)
     return kind, int(index)
+
+
+def to_paddle_device(raw: str) -> str:
+    kind, index = parse_device(raw)
+    if kind == "cuda":
+        return f"gpu:{index}"
+    return raw
 
 
 class ApplicationSettings(BaseModel):

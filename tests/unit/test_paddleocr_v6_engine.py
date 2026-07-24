@@ -238,11 +238,11 @@ def test_engine_filters_incomplete_items_and_uses_box_fallback(settings_file):
 @pytest.mark.parametrize(
     ("device", "paddle_module", "message"),
     [
-        ("gpu:0", fake_paddle(), "GPU 设备 gpu:0 不可用"),
+        ("cuda:0", fake_paddle(), "GPU 设备 cuda:0 不可用"),
         (
-            "gpu:2",
+            "cuda:2",
             fake_paddle(cuda_compiled=True, cuda_count=2),
-            "GPU 设备 gpu:2 不可用",
+            "GPU 设备 cuda:2 不可用",
         ),
         ("npu:0", fake_paddle(), "NPU 设备 npu:0 不可用"),
         (
@@ -266,22 +266,27 @@ def test_engine_rejects_unavailable_accelerator(
 
 
 @pytest.mark.parametrize(
-    ("device", "paddle_module"),
+    ("device", "paddle_module", "paddle_device"),
     [
-        ("gpu:1", fake_paddle(cuda_compiled=True, cuda_count=2)),
+        ("cuda:1", fake_paddle(cuda_compiled=True, cuda_count=2), "gpu:1"),
         (
             "npu:1",
             fake_paddle(npu_compiled=True, custom_devices=["npu:0", "npu:1"]),
+            "npu:1",
         ),
     ],
 )
-def test_engine_accepts_available_accelerator(settings_file, device, paddle_module):
+def test_engine_accepts_available_accelerator(
+    settings_file, device, paddle_module, paddle_device
+):
     settings = load_engine_settings(settings_file).model_copy(update={"device": device})
+    captured = {}
 
     engine = PaddleOCRV6Engine(
         settings,
-        pipeline_factory=lambda **kwargs: object(),
+        pipeline_factory=lambda **kwargs: captured.update(kwargs) or object(),
         paddle_module=paddle_module,
     )
 
     assert engine.device == device
+    assert captured["device"] == paddle_device
