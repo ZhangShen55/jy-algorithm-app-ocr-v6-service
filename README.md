@@ -94,6 +94,33 @@ python scripts/smoke_test.py \
   --image tests/fixtures/ocr-test.jpg
 ```
 
+## 压测
+
+按固定请求总数压测：
+
+```bash
+python scripts/load_test.py \
+  --ip 127.0.0.1 \
+  --port 8866 \
+  --image tests/fixtures/ocr-test.jpg \
+  --concurrency 10 \
+  --requests 1000 \
+  --output reports/load-test.json
+```
+
+按固定持续时间压测：
+
+```bash
+python scripts/load_test.py \
+  --ip 127.0.0.1 \
+  --port 8866 \
+  --image tests/fixtures/ocr-test.jpg \
+  --concurrency 10 \
+  --duration 60
+```
+
+`--requests` 和 `--duration` 二选一；均未设置时默认发送 100 个请求。脚本输出成功率、QPS、平均耗时、P50、P90、P95、P99、最小和最大耗时。需要压测公式识别时追加 `--enable-formula`。存在失败请求时进程退出码为 `2`。
+
 ## 测试
 
 默认运行契约、单元和 Mac CPU 集成测试：
