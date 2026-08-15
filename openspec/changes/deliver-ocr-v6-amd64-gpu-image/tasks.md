@@ -102,7 +102,18 @@
 - [x] 12.2 运行目标 OCR 完整测试、平台入口检查、中央 Harness 一致性测试和 NPU 摘要复核
 - [x] 12.3 复核服务器最终 `ocr:v6_amd`、tar 摘要、RTX 3090 容器、推荐配置、真实 OCR、公式、重启和受保护镜像状态
 - [x] 12.4 在源项目执行 `git diff --check`，使用显式文件清单暂存本次配置、测试、文档、报告和 OpenSpec，不纳入其他改动
-- [ ] 12.5 检查源项目暂存差异，按中文 Conventional Commit 规范提交并推送 `main`，核对远端哈希
-- [ ] 12.6 在目标仓库执行 `git diff --check`，使用显式文件清单暂存本次 OCR 与 Harness 文件，不纳入实施前无关改动
-- [ ] 12.7 检查目标仓库暂存差异，按中文 Conventional Commit 规范提交并推送当前分支，核对远端哈希
-- [ ] 12.8 运行 `openspec instructions apply` 确认全部任务完成，记录最终提交、镜像、tar、压测和清理摘要
+- [x] 12.5 检查源项目暂存差异，按中文 Conventional Commit 规范提交并推送 `main`，核对远端哈希
+- [x] 12.6 在目标仓库执行 `git diff --check`，使用显式文件清单暂存本次 OCR 与 Harness 文件，不纳入实施前无关改动
+- [x] 12.7 检查目标仓库暂存差异，按中文 Conventional Commit 规范提交并推送当前分支，核对远端哈希
+- [x] 12.8 运行 `openspec instructions apply` 确认全部任务完成，记录最终提交、镜像、tar、压测和清理摘要
+
+## 实施摘要
+
+- 源项目实现提交：`main@e7fb26f1a24c75d2a1623a52a9aa379e2e6771da`，已推送并与远端一致。
+- 算法功能调度同步提交：`codex/milestone-2b-three-gpu-deployment@720b7e0617b895d0dfac3be79ae7de40e75dc34f`，已推送并与远端一致。
+- 最终镜像：`ocr:v6_amd`，Linux AMD64 镜像 ID 为 `sha256:bba69f2ab3f9521c3d5dde8d3f3803a52f673925d3204552738347c8ff3d5abe`，包含 16 个核心原生扩展且不含核心 Python 源码、编译中间文件、构建工具或正式配置。
+- 离线包：`ocr_v6_amd.tar`，大小 `12,806,246,400` 字节，SHA-256 为 `8201d9234eeac95cc993f76d74890f0dbbce4910a018e2db6ba0472790822cd9`；本机和服务器校验一致。
+- RTX 3090 压测：20 组共 2,000 个计量请求全部成功，无 HTTP 5xx；推荐 `recognition_batch_size = 4`、客户端并发 `2`、服务端 `max_concurrency = 1`，独立复验 `13.468 QPS`、P95 `152.716 ms`。
+- 功能复验：真实 OCR 在正式容器重启前后内容摘要一致；独立公式容器返回 `err_no = 0`、1 个图片分组和 28 个公式，临时容器随后删除，正式容器继续运行。
+- 清理结果：本机和服务器 OCR 中间标签已按明确清单删除；保留最终镜像、tar、正式容器、本机旧项目镜像和服务器全部 `algorithm*` 镜像，未执行全局 Docker 清理。
+- 同步边界：目标正式配置、模型、NPU Dockerfile、平台入口、operator runtime、`REQUIRE_GPU`、registry wheel 和 BuildKit 模型清单 secret 均保留；目标仓库并发出现的无关平台改动和未跟踪运维文档未纳入提交。
