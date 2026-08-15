@@ -1,51 +1,68 @@
-# OCR v6 Linux Docker 部署
+# OCR v6 Linux Docker 部署手册
 
-本文面向已经取得 `ocr_v6_amd.tar` 的 Linux 运维人员。最终镜像为
-`linux/amd64` Cython 保护版本 `ocr:v6_amd`，使用宿主机配置文件启动，镜像内
-不包含正式 `config.toml`。
+本文面向拿到离线镜像包的 Linux 部署和运维人员。正式交付物为：
 
-## 1. 检查部署环境
+- `ocr_v6_amd.tar`：`linux/amd64`、Cython 保护版镜像；
+- `ocr_v6_amd.tar.sha256`：离线包摘要；
+- `config.toml.example`：宿主机配置示例；
+- `smoke_test.py`、`load_test.py` 和测试图片：验收工具。
+
+镜像标签固定为 `ocr:v6_amd`。正式配置不在镜像内，必须从宿主机只读挂载。
+
+## 1. 加载镜像
+
+在交付目录执行的第一条命令是：
+
+```bash
+docker load -i ocr_v6_amd.tar
+```
+
+随后校验离线包和镜像。交付摘要应为
+`8201d9234eeac95cc993f76d74890f0dbbce4910a018e2db6ba0472790822cd9`：
+
+```bash
+sha256sum -c ocr_v6_amd.tar.sha256
+docker image inspect ocr:v6_amd --format '{{.Id}} {{.Architecture}} {{.Os}}'
+```
+
+正确结果：
+
+```text
+ocr_v6_amd.tar: OK
+sha256:bba69f2ab3f9521c3d5dde8d3f3803a52f673925d3204552738347c8ff3d5abe amd64 linux
+```
+
+摘要、架构或镜像 ID 不一致时停止部署并重新取得交付包，不要继续启动容器。
+
+## 2. 检查 GPU 环境
 
 ```bash
 uname -m
 docker version --format '{{.Server.Version}}'
 nvidia-smi -L
-docker run --rm --gpus '"device=2"' nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi -L
+docker run --rm --gpus '"device=0"' nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi -L
 ```
 
-要求如下：
-
-- 主机架构为 `x86_64`；
-- Docker 服务可用；
-- NVIDIA 驱动和 NVIDIA Container Toolkit 可用；
-- 本次部署的物理 GPU 2 为 RTX 3090，且没有被其他高负载任务占用。
-
-## 2. 校验并加载离线镜像
-
-交付目录应至少包含：
-
-```text
-ocr_v6_amd.tar
-ocr_v6_amd.tar.sha256
-config.toml.example
-```
-
-校验离线包并加载：
+必须满足：主机为 `x86_64`，Docker、NVIDIA 驱动和 NVIDIA Container Toolkit 均可用。
+记录准备使用的物理 GPU 编号，确认显存没有被未知进程占满：
 
 ```bash
-cd /opt/ocr-v6
-sha256sum -c ocr_v6_amd.tar.sha256
-docker load -i ocr_v6_amd.tar
-docker image inspect ocr:v6_amd --format '{{.Id}} {{.Architecture}} {{.Os}}'
+nvidia-smi --query-gpu=index,name,memory.total,memory.used,utilization.gpu --format=csv
+nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv
 ```
 
-SHA-256 校验必须输出 `ocr_v6_amd.tar: OK`，镜像架构必须为 `amd64 linux`。
-摘要不一致时不要执行 `docker load`，应重新传输 tar 包。
+## 3. 创建配置
 
-## 3. 创建宿主机配置
+创建部署目录并从交付示例生成正式配置：
 
-在 `/opt/ocr-v6/config.toml` 写入以下完整配置。物理 GPU 2 被单独映射进容器后，
-在容器内是逻辑 GPU 0，因此设备写为 `cuda:0`。
+```bash
+mkdir -p /opt/ocr-v6
+cp config.toml.example /opt/ocr-v6/config.toml
+chmod 640 /opt/ocr-v6/config.toml
+```
+
+建议先使用以下完整配置。每个容器只映射一张物理 GPU，因此容器内统一使用
+`device = "cuda:0"`，与宿主机物理 GPU 编号无关。
 
 ```toml
 [application]
@@ -59,16 +76,12 @@ workers = 1
 
 [ocr]
 device = "cuda:0"
-# 仅 CPU 模式生效
 cpu_threads = 8
 enable_mkldnn = false
 detection_model_dir = "models/PP-OCRv6_medium_det"
 recognition_model_dir = "models/PP-OCRv6_medium_rec"
-# RTX 3090 实测推荐值
 recognition_batch_size = 4
-# 当前镜像未安装 UltraInfer，必须关闭
 enable_hpi = false
-# 当前服务为单引擎串行推理，并发请求在入口排队
 max_concurrency = 1
 image_max_bytes = 20971520
 
@@ -92,38 +105,42 @@ max_size_mb = 100
 backup_count = 3
 ```
 
-参数说明：
+### 参数决策表
 
-| 参数 | 说明 |
-| --- | --- |
-| `device` | `cpu` 或 `cuda:<容器逻辑编号>`；单独映射物理 GPU 2 时使用 `cuda:0` |
-| `cpu_threads`、`enable_mkldnn` | 只在 `device = "cpu"` 时生效 |
-| `recognition_batch_size` | 一次送入文字识别模型的文本区域数；增大可能提高吞吐，也会增加显存 |
-| `enable_hpi` | Paddle 高性能推理开关；本镜像没有 UltraInfer，保持 `false` |
-| `max_concurrency` | 同时进入推理流程的请求数；单引擎部署保持 `1`，客户端并发请求会排队 |
-| `image_max_bytes` | 单张图片解码前允许的最大字节数 |
-| `limit_side_len` | 检测前缩放边长上限；值越大越有利于小字，也更耗时 |
-| `threshold` | 文本像素候选阈值；降低会提高召回，也可能增加噪声 |
-| `box_threshold` | 文本框置信度阈值 |
-| `unclip_ratio` | 文本框向外扩张比例 |
-| `formula.enabled` | 服务端公式识别总开关；关闭时请求开启公式会返回提示信息 |
-| 公式 `recognition_batch_size` | 公式识别批量，本次固定为 `1` |
-| `max_size_mb`、`backup_count` | 应用文件日志的大小和保留数量；Docker 日志另行轮转 |
+| 参数 | 部署决策 | 推荐值与说明 |
+| --- | --- | --- |
+| `application.name` | 按需修改 | 用于服务标识；没有平台命名要求时保持默认 |
+| `application.version` | 保持默认 | 当前镜像为 `PP-OCRv6` |
+| `server.host` | 保持默认 | 容器内必须监听 `0.0.0.0` |
+| `server.port` | 保持默认 | 容器内固定 `8866`，宿主机端口由 `docker run` 决定 |
+| `server.workers` | 保持默认 | 固定 `1`，多实例通过多个容器实现 |
+| `ocr.device` | 必须修改/确认 | GPU 容器只映射一张卡时必须为 `cuda:0` |
+| `cpu_threads`、`enable_mkldnn` | 保持默认 | 只在 `device = "cpu"` 时生效，GPU 部署忽略 |
+| 两个 OCR 模型目录 | 保持默认 | 模型已在镜像内，禁止改成宿主机随意路径 |
+| OCR `recognition_batch_size` | 保持默认 | RTX 3090 已验证推荐 `4`；其他显卡先用 `4` 再压测 |
+| `enable_hpi` | 保持默认 | 必须为 `false`，当前镜像没有 UltraInfer |
+| `max_concurrency` | 保持默认 | 必须为 `1`；单引擎串行推理，入口并发会排队 |
+| `image_max_bytes` | 按需修改 | 默认 20 MiB；增大时同步调整 Nginx 请求体上限 |
+| `limit_side_len` | 按需修改 | 默认 `960`；增大可能提高小字召回，也会增加耗时和显存 |
+| `threshold` | 按需修改 | 默认 `0.3`；降低会增加召回和噪声 |
+| `box_threshold` | 保持默认 | 默认 `0.5`，过滤低置信度文本框 |
+| `unclip_ratio` | 按需修改 | 默认 `1.5`，控制文本框向外扩张比例 |
+| `formula.enabled` | 按需修改 | 默认关闭；只有业务需要公式识别时改为 `true` |
+| 两个公式模型目录 | 保持默认 | 模型已在镜像内 |
+| 公式 `recognition_batch_size` | 保持默认 | 固定 `1`，不套用 OCR batch 值 |
+| `layout_threshold` | 按需修改 | 默认 `0.5`，公式布局区域阈值 |
+| `logging.level` | 按需修改 | 生产推荐 `INFO`，排障时临时改为 `DEBUG` |
+| `logging.directory` | 保持默认 | 容器内为 `/app/logs` |
+| `max_size_mb`、`backup_count` | 保持默认 | 应用日志 100 MiB、保留 3 个；Docker 日志单独轮转 |
 
-检查配置权限和关键值：
+## 4. 选择部署拓扑
+
+### 4.1 单卡单实例
+
+单卡单实例不需要 Nginx，直接把宿主机 `8866` 映射到容器。以下示例使用宿主机物理
+GPU 2；该卡在容器内变成逻辑 GPU 0，因此配置仍为 `device = "cuda:0"`。
 
 ```bash
-chmod 640 /opt/ocr-v6/config.toml
-grep -E 'device|recognition_batch_size|enable_hpi|max_concurrency' /opt/ocr-v6/config.toml
-```
-
-## 4. 启动容器
-
-下面的命令只向容器暴露物理 GPU 2。配置以只读方式挂载，Docker 标准输出日志
-按 `100m`、最多 `3` 个文件轮转。
-
-```bash
-docker rm -f ocr-v6-amd 2>/dev/null || true
 docker run -d \
   --name ocr-v6-amd \
   --restart unless-stopped \
@@ -136,215 +153,300 @@ docker run -d \
   ocr:v6_amd
 ```
 
-等待模型加载并查看状态：
+### 4.2 单卡多实例
+
+同一张物理 GPU 可以启动多个 OCR 容器。每个容器只映射一张物理 GPU，配置均使用
+`device = "cuda:0"`。后端只绑定宿主机回环地址，不能直接暴露到外部网络。
+
+以下示例在物理 GPU 0 上启动两个实例：
 
 ```bash
-docker ps --filter name=ocr-v6-amd
-docker logs --tail 200 -f ocr-v6-amd
+docker run -d \
+  --name ocr-v6-gpu0-1 \
+  --restart unless-stopped \
+  --gpus '"device=0"' \
+  -p 127.0.0.1:8867:8866 \
+  -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
+  --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
+  ocr:v6_amd
+
+docker run -d \
+  --name ocr-v6-gpu0-2 \
+  --restart unless-stopped \
+  --gpus '"device=0"' \
+  -p 127.0.0.1:8868:8866 \
+  -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
+  --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
+  ocr:v6_amd
 ```
 
-### 启动成功日志
+单卡多实例必须通过第 5 节的 Docker Nginx 提供统一入口。Nginx upstream 中只保留
+`8867` 和 `8868` 两个后端。
 
-成功启动必须至少出现以下 Uvicorn 日志，并且容器保持 `Up`：
+### 4.3 多卡多实例
 
-```text
-Application startup complete.
-Uvicorn running on http://0.0.0.0:8866
+下面以两张物理 GPU、每卡两个实例为例。前两个容器与单卡示例相同，再启动：
+
+```bash
+docker run -d \
+  --name ocr-v6-gpu1-1 \
+  --restart unless-stopped \
+  --gpus '"device=1"' \
+  -p 127.0.0.1:8869:8866 \
+  -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
+  --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
+  ocr:v6_amd
+
+docker run -d \
+  --name ocr-v6-gpu1-2 \
+  --restart unless-stopped \
+  --gpus '"device=1"' \
+  -p 127.0.0.1:8870:8866 \
+  -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
+  --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
+  ocr:v6_amd
 ```
 
-RTX 3090 真机验收时还出现以下模型初始化日志：
+确认四个后端均为 `Up`，并且每个容器内只看到一张逻辑 GPU 0：
+
+```bash
+docker ps --filter name=ocr-v6-gpu
+docker exec ocr-v6-gpu0-1 nvidia-smi -L
+docker exec ocr-v6-gpu0-2 nvidia-smi -L
+docker exec ocr-v6-gpu1-1 nvidia-smi -L
+docker exec ocr-v6-gpu1-2 nvidia-smi -L
+curl --fail http://127.0.0.1:8867/ocr/getVersion
+curl --fail http://127.0.0.1:8868/ocr/getVersion
+curl --fail http://127.0.0.1:8869/ocr/getVersion
+curl --fail http://127.0.0.1:8870/ocr/getVersion
+```
+
+## 5. 使用 Docker Nginx 提供统一入口
+
+多实例需要 Nginx；单卡单实例不需要。本文验证的 Nginx 镜像为
+`nginx:1.27-alpine`。联网服务器可拉取，离线服务器应由交付方同时提供 Nginx tar 包。
+
+```bash
+docker pull nginx:1.27-alpine
+docker image inspect nginx:1.27-alpine --format '{{.Id}} {{.Architecture}}'
+```
+
+创建 `/opt/ocr-v6/nginx.conf`：
+
+```nginx
+events {
+    worker_connections 1024;
+}
+
+http {
+    log_format upstream_json escape=json
+        '{"time":"$time_iso8601","remote_addr":"$remote_addr",'
+        '"request":"$request","status":$status,'
+        '"upstream_addr":"$upstream_addr","upstream_status":"$upstream_status",'
+        '"request_time":$request_time,'
+        '"upstream_response_time":"$upstream_response_time"}';
+
+    access_log /dev/stdout upstream_json;
+    error_log /dev/stderr warn;
+
+    upstream ocr_backend {
+        least_conn;
+        server 127.0.0.1:8867 max_fails=3 fail_timeout=30s;
+        server 127.0.0.1:8868 max_fails=3 fail_timeout=30s;
+        server 127.0.0.1:8869 max_fails=3 fail_timeout=30s;
+        server 127.0.0.1:8870 max_fails=3 fail_timeout=30s;
+        keepalive 32;
+    }
+
+    server {
+        listen 8866;
+        client_max_body_size 25m;
+
+        location = /nginx-health {
+            access_log off;
+            return 200 "ok\n";
+        }
+
+        location / {
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 180s;
+            proxy_send_timeout 180s;
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 4;
+            proxy_pass http://ocr_backend;
+        }
+    }
+}
+```
+
+单卡双实例时删除 `8869`、`8870` 两行。先检查配置，再启动 Nginx 容器：
+
+```bash
+docker run --rm \
+  --network host \
+  -v "/opt/ocr-v6/nginx.conf:/etc/nginx/nginx.conf:ro" \
+  nginx:1.27-alpine nginx -t
+
+docker run -d \
+  --name ocr-nginx \
+  --restart unless-stopped \
+  --network host \
+  -v "/opt/ocr-v6/nginx.conf:/etc/nginx/nginx.conf:ro" \
+  --log-driver json-file \
+  --log-opt max-size=100m \
+  --log-opt max-file=3 \
+  nginx:1.27-alpine
+```
+
+`--network host` 让 Nginx 容器访问宿主机回环后端；Nginx 对外监听 `8866`，OCR 后端端口
+仍仅绑定 `127.0.0.1`。生产防火墙只需放行统一入口 `8866`。
+
+检查统一入口与分流日志：
+
+```bash
+curl --fail http://127.0.0.1:8866/nginx-health
+curl --fail http://127.0.0.1:8866/ocr/getVersion
+docker logs --tail 200 ocr-nginx
+```
+
+访问日志中的 `$upstream_addr` 应出现多个后端地址。修改 upstream 后执行无中断重载：
+
+```bash
+docker exec ocr-nginx nginx -t
+docker exec ocr-nginx nginx -s reload
+```
+
+## 6. 验收服务
+
+### 6.1 启动成功判定
+
+每个 OCR 容器必须保持 `Up`，日志包含：
 
 ```text
 Creating model: ('PP-OCRv6_medium_det', '/app/models/PP-OCRv6_medium_det', None)
 Creating model: ('PP-OCRv6_medium_rec', '/app/models/PP-OCRv6_medium_rec', None)
+Application startup complete.
+Uvicorn running on http://0.0.0.0:8866
 ```
 
-## 5. 验证镜像和服务
-
-### GPU、Paddle 和模型
-
 ```bash
-docker exec ocr-v6-amd nvidia-smi -L
-docker exec ocr-v6-amd python -c 'import paddle; print(paddle.__version__); print(paddle.device.get_device())'
-docker exec ocr-v6-amd sh -c 'cd /app/models && sha256sum -c manifest.sha256'
-nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
-```
-
-容器内 `nvidia-smi -L` 只应列出一张 RTX 3090，编号为 GPU 0；Paddle 设备应为
-`gpu:0`。
-
-### 版本接口
-
-```bash
+docker logs --tail 200 ocr-v6-amd
 curl --fail --show-error http://127.0.0.1:8866/ocr/getVersion
-```
-
-### 真实 OCR
-
-将测试图片和脚本放到 `/opt/ocr-v6` 后执行：
-
-```bash
 python3 /opt/ocr-v6/smoke_test.py \
   --base-url http://127.0.0.1:8866 \
   --image /opt/ocr-v6/ocr-test.jpg
 ```
 
-### 公式开关
+多实例时只测试 Nginx 的统一入口，不把回环后端地址交给业务调用方。
 
-配置中 `formula.enabled = false` 时，请求 `enable_formula=true` 应保持原 OCR 响应结构，
-并在 `formula_results` 中返回公式能力未启用的信息。需要实际公式识别时：
+### 6.2 公式开关
+
+默认 `formula.enabled = false`。请求传 `enable_formula=true` 时，`formula_results` 返回能力
+未启用信息，但原有 OCR 响应结构不变。确需公式识别时修改为 `true`，逐个重启 OCR 容器，
+再用公式图片验收：
 
 ```bash
-sed -i 's/^enabled = false$/enabled = true/' /opt/ocr-v6/config.toml
-docker restart ocr-v6-amd
 python3 /opt/ocr-v6/smoke_test.py \
   --base-url http://127.0.0.1:8866 \
   --image /opt/ocr-v6/formula-document.png \
   --enable-formula
 ```
 
-### Cython 内容检查
+公式模型会额外占用显存，启用后必须重新压测并评估每卡实例数。
+
+## 7. 常见失败日志与判断
+
+以下清单覆盖配置文件不存在、GPU 不可用、模型异常、端口占用和 Nginx 后端故障。
+
+| 现象或日志 | 判定 | 处理 |
+| --- | --- | --- |
+| `配置文件不存在：/app/config.toml` | 配置未挂载或路径错误 | 检查宿主机文件和 `docker inspect <容器> --format '{{json .Mounts}}'` |
+| `GPU 设备 cuda:0 不可用` | GPU 映射、驱动或 Toolkit 异常 | 对比宿主机和容器内 `nvidia-smi -L`，检查 `DeviceRequests` |
+| `检测模型目录不存在`、`模型文件摘要不一致` | 镜像或模型损坏 | 停止该镜像，重新加载摘要正确的 tar，不在容器内替换单个模型 |
+| `port is already allocated`、`address already in use` | 宿主机端口冲突 | 用 `ss -lntp` 和 `docker ps` 找到占用方，不能直接停止未知业务 |
+| Nginx `connect() failed (111: Connection refused)` | 某 OCR 后端不可用 | 检查对应容器；其他健康后端会重试，访问日志可见 `502, 200` |
+| Nginx `no live upstreams` 或统一入口返回 `502` | 全部后端不可用 | 恢复至少一个 OCR 容器后再验收 |
+| `request body is buffered to a temporary file` | 大请求体写入 Nginx 临时文件的告警 | 请求返回 200 时不是失败；检查容器磁盘空间和请求体大小 |
+| `FatalError: Termination signal` 后再次启动成功 | 人工重启产生的 SIGTERM | 以随后出现启动成功日志且接口返回 200 为准 |
+
+常用排查命令：
 
 ```bash
-docker run --rm --entrypoint sh ocr:v6_amd -c '
-  test -n "$(find /app/app -type f -name "*.so" -print -quit)" &&
-  test -z "$(find /app/app -type f -name "*.py" ! -name "__init__.py" -print -quit)" &&
-  test -z "$(find /app -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.o" \) -print -quit)" &&
-  test ! -e /app/config.toml &&
-  test ! -e /app/.build &&
-  ! command -v gcc &&
-  ! python -m pip show Cython
-'
-```
-
-命令退出码必须为 `0`。Cython 用于提高源码阅读和逆向门槛，不是密码学加密。
-
-### RTX 3090 实测配置
-
-固定图片矩阵覆盖 OCR batch `1/4/8/16` 和客户端并发 `1/2/4/8/16`，每组 10 次预热、
-100 次计量。20 组均为 100% 成功且无 HTTP 5xx。按 95% 峰值规则推荐：
-
-```toml
-[ocr]
-recognition_batch_size = 4
-max_concurrency = 1
-enable_hpi = false
-```
-
-推荐客户端并发为 `2`。独立复验得到 `13.468 QPS`、P95 `152.716 ms`。客户端并发增加
-只会延长排队时间，不应把它描述为 GPU 多引擎并行。完整数据见
-`docs/ocr-v6-rtx3090-benchmark.md`。
-
-## 6. 常见失败日志
-
-### 配置文件不存在
-
-日志特征：
-
-```text
-app.core.exceptions.ConfigurationError: 配置文件不存在：/app/config.toml
-```
-
-检查命令：
-
-```bash
-test -f /opt/ocr-v6/config.toml
-docker inspect ocr-v6-amd --format '{{json .Mounts}}'
-```
-
-### GPU 不可用
-
-本次真机复现的日志特征：
-
-```text
-app.core.exceptions.ConfigurationError: GPU 设备 cuda:0 不可用
-```
-
-检查物理卡、容器映射和配置中的逻辑编号：
-
-```bash
-nvidia-smi -L
-docker inspect ocr-v6-amd --format '{{json .HostConfig.DeviceRequests}}'
-docker exec ocr-v6-amd nvidia-smi -L
-grep '^device' /opt/ocr-v6/config.toml
-```
-
-### 模型缺失或摘要错误
-
-本次使用不存在的检测模型路径复现到：
-
-```text
-app.core.exceptions.ConfigurationError: 检测模型目录不存在：/app/models/not-found-det
-```
-
-模型内容损坏时还可能出现 `模型文件不存在`、`模型文件摘要不一致` 或
-`模型清单缺少必需项`。
-
-```bash
-docker run --rm --entrypoint sh ocr:v6_amd -c 'cd /app/models && sha256sum -c manifest.sha256'
-```
-
-模型校验失败时停止使用该镜像，重新取得校验通过的 tar 包，不在容器内替换单个模型文件。
-
-### 端口占用
-
-日志或 Docker 错误通常包含 `address already in use` 或
-`Bind for 0.0.0.0:8866 failed: port is already allocated`。
-
-```bash
-ss -lntp | grep ':8866'
-docker ps --format '{{.ID}} {{.Names}} {{.Ports}}' | grep 8866
-```
-
-本次真机复现的 Docker 错误为：
-
-```text
-Bind for 0.0.0.0:8866 failed: port is already allocated.
-```
-
-主动执行 `docker restart` 时，Paddle 进程可能记录 `FatalError: Termination signal`；
-如果随后重新出现 `Application startup complete.` 且接口通过，这是正常 SIGTERM 重启，
-不是推理崩溃。
-
-## 7. 日常运维
-
-查看容器、应用日志和 Docker 日志文件：
-
-```bash
-docker ps --filter name=ocr-v6-amd
+docker ps -a --filter name=ocr
 docker logs --tail 200 ocr-v6-amd
-docker inspect ocr-v6-amd --format '{{.LogPath}}'
-docker exec ocr-v6-amd tail -n 100 /app/logs/ocr-service.log
+docker logs --tail 200 ocr-nginx
+docker inspect ocr-v6-amd --format '{{json .HostConfig.DeviceRequests}}'
+ss -lntp | grep ':8866'
+nvidia-smi
 ```
 
-查看 GPU 和显存：
+## 8. 性能与每卡实例数
+
+RTX 3090 单容器固定图片压测的已验证推荐值为：
+
+- `recognition_batch_size = 4`；
+- `max_concurrency = 1`；
+- 客户端并发 `2`；
+- `13.468 QPS`，P95 `152.716 ms`，100% 成功且无 HTTP 5xx。
+
+Docker Nginx 真机验证使用两张 RTX 4090 D、每卡两个 OCR 容器、客户端并发 8、40 个
+计量请求，得到 `39.259 QPS`、P95 `249.816 ms`、100% 成功。停止一个后端后再次执行
+40 个请求仍为 100% 成功、HTTP 5xx 为 0，并观察到 `502, 200` 的重试链。该短测用于
+证明容器拓扑、分流和故障转移可行，不是生产容量承诺，也不能直接与 RTX 3090 报告对比。
+
+每张卡可以启动多个 OCR 容器，但同卡多实例会争用计算和显存，不保证比单实例更快。
+生产必须从每卡 1 个实例开始，使用真实业务图片记录 QPS、P95、错误率和显存，再逐个增加
+实例。出现 OOM、5xx、结果异常或 P95 明显恶化时立即回退上一个实例数。
+
+压测示例：
 
 ```bash
-watch -n 1 nvidia-smi
-curl --fail --show-error http://127.0.0.1:8866/ocr/getVersion
+python3 /opt/ocr-v6/load_test.py \
+  --ip 127.0.0.1 \
+  --port 8866 \
+  --image /opt/ocr-v6/ocr-test.jpg \
+  --concurrency 8 \
+  --warmup 10 \
+  --requests 100 \
+  --output /opt/ocr-v6/load-test-result.json
 ```
 
-重启并复验：
+## 9. 日常运维
 
 ```bash
-docker restart ocr-v6-amd
-docker logs --tail 100 ocr-v6-amd
-curl --fail --show-error http://127.0.0.1:8866/ocr/getVersion
+docker ps --filter name=ocr
+docker stats --no-stream
+docker logs --tail 200 ocr-nginx
+nvidia-smi
+curl --fail http://127.0.0.1:8866/ocr/getVersion
 ```
 
-停止或删除容器不会删除镜像、tar 包和宿主机配置：
+多实例维护时一次只重启一个后端，并在操作后检查统一入口：
 
 ```bash
-docker stop ocr-v6-amd
-docker rm ocr-v6-amd
+docker restart ocr-v6-gpu0-1
+docker logs --tail 100 ocr-v6-gpu0-1
+curl --fail http://127.0.0.1:8866/ocr/getVersion
 ```
 
-## 8. 升级与回滚
+验证 Nginx 故障转移时可停止一个后端，确认统一入口仍正常后再恢复：
 
-升级前保留当前 tar 包、摘要文件和配置副本。加载新 tar 后使用新标签启动临时容器，
-完成版本接口和真实 OCR 验证，再切换正式容器。
+```bash
+docker stop ocr-v6-gpu0-1
+curl --fail http://127.0.0.1:8866/ocr/getVersion
+docker start ocr-v6-gpu0-1
+```
 
-回滚步骤：
+## 10. 升级与回滚
+
+升级前保留当前 tar、摘要、配置和镜像 ID，不要覆盖唯一可用的回滚包。多实例采用逐容器
+升级：一次停止一个后端，加载新镜像并以原 GPU、端口、配置重新启动，验收通过后再处理
+下一个。最后重载 Nginx 并执行真实 OCR 压测。
+
+回滚时加载保留的旧 tar，按第 4 节原 GPU 和端口逐个恢复容器。单实例回滚命令为：
 
 ```bash
 docker stop ocr-v6-amd
@@ -356,32 +458,25 @@ docker run -d \
   --gpus '"device=2"' \
   -p 8866:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
-  --log-driver json-file \
-  --log-opt max-size=100m \
-  --log-opt max-file=3 \
+  --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
   ocr:v6_amd
 ```
 
-不要删除 `/opt/ocr-v6/ocr_v6_amd.tar`。不得使用 `docker system prune`，也不得删除
-服务器上任何 `algorithm*` 镜像。
+## 11. 停止与清理
 
-## 9. 维护人员构建镜像
-
-以下命令只用于拥有完整源码和模型的维护环境，不属于 Linux 离线部署主流程。
+单实例：
 
 ```bash
-python scripts/verify_models.py
-docker build \
-  --platform linux/amd64 \
-  --build-arg cython=yes \
-  -f docker/Dockerfile \
-  -t ocr:v6_amd \
-  .
-docker save -o ocr_v6_amd.tar ocr:v6_amd
-shasum -a 256 ocr_v6_amd.tar > ocr_v6_amd.tar.sha256
+docker stop ocr-v6-amd
+docker rm ocr-v6-amd
 ```
 
-不传 `cython` 时默认保留 Python 源码，仅供开发排障，不作为本次正式交付物。
-`--build-arg cython=true` 等非 `yes/no` 值会中止构建。
+多实例与 Nginx：
 
-NPU 构建仍处于独立待确认状态，本次没有修改 `docker/Dockerfile.npu`。
+```bash
+docker rm -f ocr-nginx
+docker rm -f ocr-v6-gpu0-1 ocr-v6-gpu0-2 ocr-v6-gpu1-1 ocr-v6-gpu1-2
+```
+
+停止或删除容器不会删除 tar、配置和镜像。不得执行 `docker system prune`，不得删除
+`ocr_v6_amd.tar`，也不得删除服务器上任何 `algorithm*` 镜像。

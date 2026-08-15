@@ -44,6 +44,38 @@
 - **WHEN** 配置缺失、GPU 不可用、模型校验失败或端口占用
 - **THEN** 文档给出对应的实际日志特征和可执行排查命令
 
+### Requirement: 部署文档面向拿到离线包的运维人员
+`docker/README.md` MUST 从 `docker load -i ocr_v6_amd.tar` 开始，不得要求部署人员构建
+镜像或理解源码结构。配置章节 MUST 对每个字段标注“保持默认”“必须修改”或“按需修改”，
+并给出 RTX 3090 的已验证推荐值。文档 MUST 提供可复制的启动、日志、健康检查、真实 OCR、
+停止、升级和回滚命令，以及明确的成功与失败判定。
+
+#### Scenario: 运维人员首次部署
+- **WHEN** 运维人员只有 tar、摘要文件、配置示例和部署文档
+- **THEN** 其无需阅读源码或执行 `docker build` 即可完成部署、验证和故障定位
+
+#### Scenario: 运维人员填写配置
+- **WHEN** 运维人员创建生产 `config.toml`
+- **THEN** 其能够明确识别设备和应用标识等必改项、已验证推荐参数及可以保持默认的参数
+
+### Requirement: 多实例部署使用单卡隔离和 Docker Nginx
+单个 OCR 容器 MUST 只映射一张物理 GPU；同一张物理 GPU MAY 运行多个 OCR 容器，每个
+容器内配置 MUST 使用 `device = "cuda:0"`。多实例后端 MUST 绑定不同的宿主机回环端口，
+不得直接暴露到外部网络。Docker Nginx MUST 使用 `least_conn` 提供统一入口，并配置请求体
+大小、连接/读取/发送超时、被动失败摘除和日志轮转。
+
+#### Scenario: 单卡运行多个 OCR 容器
+- **WHEN** 两个容器重复映射同一张物理 GPU 并使用不同回环端口
+- **THEN** 两个容器都只看到逻辑 GPU 0，版本接口和真实 OCR 均成功
+
+#### Scenario: 多卡多实例统一入口
+- **WHEN** 至少两张物理 GPU 上运行多个 OCR 容器并由 Docker Nginx 代理
+- **THEN** 调用方只访问统一端口，Nginx 将请求分配给多个健康后端并在单个后端失败时继续转发
+
+#### Scenario: 评估每卡实例数
+- **WHEN** 运维人员计划增加同一 GPU 上的容器数量
+- **THEN** 文档要求从每卡 1 个实例开始，依据真实业务的显存、QPS、P95 和错误率逐步扩容，不给出脱离负载的固定上限
+
 ### Requirement: 正式容器固定使用 RTX 3090 和只读配置
 服务器部署 MUST 将物理 GPU 2 限制给容器并映射为逻辑 GPU 0，宿主机配置 MUST 使用 `device = "cuda:0"`。容器名称 MUST 为 `ocr-v6-amd`，端口 MUST 映射为 `8866:8866`，配置 MUST 只读挂载，并启用 JSON 日志轮转。
 

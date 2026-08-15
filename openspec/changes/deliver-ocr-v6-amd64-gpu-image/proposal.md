@@ -13,6 +13,7 @@
 - 精确删除本机和服务器已确认的 OCR 中间镜像与临时容器，保留最终镜像、tar 包、旧项目镜像和服务器全部 `algorithm*` 镜像；不执行全局 Docker 清理。
 - 将源项目全部相关变更语义同步到 `/Users/zhangshen/Documents/workspace/算法功能调度/ocr`，保留目标平台入口、GPU 门禁、registry wheel、正式配置、模型和已有无关改动。
 - 在算法功能调度中央 Harness 记录最终镜像、tar 摘要、RTX 3090 部署、压测、Cython 内容、重启、清理和剩余风险，并分别规范提交和推送两个仓库。
+- 将 `docker/README.md` 重写为纯部署人员视角，补充默认/必改/推荐配置、单卡单实例、单卡多实例、多卡多实例和 Docker Nginx 统一入口，并以服务器临时拓扑验证后回填实际结果。
 - 本次不增加 `ultra-infer`，不启用 HPI，不实现多引擎并行，不修改接口契约和 NPU Dockerfile。
 
 ## Capabilities
