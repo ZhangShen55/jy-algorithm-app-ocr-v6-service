@@ -20,3 +20,6 @@ models/*/
 # Docker 离线交付物只保留在构建机，不提交到源码仓库。
 /ocr_v6_amd.tar
 /ocr_v6_amd.tar.sha256
+
+# 由调度平台构建并暂存的 registry wheel。
+/wheel/*.whl
