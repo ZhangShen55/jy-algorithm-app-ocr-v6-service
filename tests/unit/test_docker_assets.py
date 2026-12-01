@@ -26,18 +26,16 @@ def test_cpu_gpu_dockerfile_supports_strict_optional_cython_build():
     assert "AS app-builder" in content
     assert "AS runtime" in content
     assert "ARG cython=no" in content
-    assert (
-        "ARG PYPI_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple" in content
-    )
+    assert "ARG PYPI_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple" in content
     assert 'cython must be "yes" or "no"' in content
     assert "COPY docker/build_cython.py" in content
-    assert "--mode \"$cython\"" in content
+    assert '--mode "$cython"' in content
     assert "COPY --from=app-builder /build/application/app ./app" in content
     assert "/usr/local/cuda-11.8/compat" not in content
     assert "libgl1 libglib2.0-0" in content
-    assert "COPY config.toml" not in content
+    assert "COPY config.toml " not in content
     assert "EXPOSE 8866" in content
-    assert 'CMD ["python", "-c", "from app.main import main; main()"]' in content
+    assert 'CMD ["/usr/local/bin/ocr-entrypoint"]' in content
 
 
 def test_builder_reuses_the_compiler_from_the_fixed_paddle_base_image():
@@ -61,21 +59,31 @@ def test_runtime_prefers_the_nvidia_host_driver_over_cuda_compat():
     ) in runtime
 
 
-def test_runtime_stage_uses_an_allowlist_and_removes_build_assets():
+def test_runtime_stage_preserves_platform_assets_and_removes_build_assets():
     content = (PROJECT_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     runtime = _runtime_stage(content)
 
     assert "COPY requirements.txt /tmp/requirements/" in runtime
+    assert "COPY wheel/${OPERATOR_REGISTRY_CLIENT_WHEEL}" in runtime
+    assert "python -m pip install --no-deps" in runtime
     assert '--index-url "$PYPI_INDEX_URL"' in runtime
     assert "-r /tmp/requirements/requirements.txt" in runtime
     assert "version('paddlepaddle-gpu')" in runtime
     assert "actual == '3.3.0'" in runtime
     assert "requirements.gpu.txt" not in runtime
-    assert "rm -rf /tmp/requirements" in runtime
+    assert "rm -rf /tmp/requirements /tmp/wheels" in runtime
     assert "COPY --from=app-builder /build/application/app ./app" in runtime
     assert "COPY models ./models" in runtime
     assert "COPY scripts/verify_models.py /app/.build/verify_models.py" in runtime
-    assert "python /app/.build/verify_models.py" in runtime
+    assert "COPY config.toml.example /app/.build/config.toml" in runtime
+    assert "--mount=type=secret,id=ocr_model_manifest,required=true" in runtime
+    assert "--models-root /app/models" in runtime
+    assert "--manifest /run/secrets/ocr_model_manifest" in runtime
+    assert "--exact" in runtime
+    assert (
+        "install -m 0444 /run/secrets/ocr_model_manifest "
+        "/app/models/manifest.sha256"
+    ) in runtime
     assert "rm -rf /app/.build" in runtime
     assert "docker/build_cython.py" not in runtime
     assert "apt-get purge -y --auto-remove gcc g++ make" in runtime
@@ -83,14 +91,19 @@ def test_runtime_stage_uses_an_allowlist_and_removes_build_assets():
     assert "COPY tests" not in runtime
     assert "COPY docs" not in runtime
     assert "COPY README" not in runtime
-    assert "COPY config.toml" not in runtime
+    assert "COPY config.toml " not in runtime
+    assert "COPY docker/entrypoint.sh /usr/local/bin/ocr-entrypoint" in runtime
+    assert 'CMD ["/usr/local/bin/ocr-entrypoint"]' in runtime
 
 
-def test_runtime_stage_checks_all_compiled_entry_modules_import():
+def test_runtime_stage_imports_with_a_temporary_default_config():
     runtime = _runtime_stage(
         (PROJECT_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     )
 
+    assert "cp /app/.build/config.toml /app/config.toml" in runtime
+    assert "rm -f /app/config.toml" in runtime
+    assert "CONFIG_PATH=" not in runtime
     for module_name in (
         "app.main",
         "app.engines.paddleocr_v6",
@@ -99,6 +112,17 @@ def test_runtime_stage_checks_all_compiled_entry_modules_import():
         "app.services.formula_service",
     ):
         assert module_name in runtime
+
+
+def test_platform_entrypoint_keeps_one_worker_and_named_process():
+    entrypoint = (PROJECT_ROOT / "docker" / "entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'PORT="${PORT:-8866}"' in entrypoint
+    assert "--workers 1" in entrypoint
+    assert 'exec -a "$PROCESS_NAME"' in entrypoint
+    assert "app.main:app" in entrypoint
 
 
 def test_npu_dockerfile_reuses_application_and_models_without_cuda_base():
@@ -119,6 +143,7 @@ def test_docker_context_excludes_formal_config_and_development_assets():
 
     ignored = set(content.splitlines())
     assert {"config.toml", "tests", "docs", "logs"}.issubset(ignored)
+    assert "!config.toml.example" in ignored
     assert "app" not in ignored
     assert "models" not in ignored
 

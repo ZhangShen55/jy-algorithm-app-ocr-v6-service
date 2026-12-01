@@ -14,6 +14,7 @@ from app.engines.base import FormulaEngine, OCREngine
 from app.schemas.ocr import OCRResponse
 from app.services.ocr_service import OCRService
 from app.services.formula_service import FormulaService
+from packages.operator_registry_client import install_operator_runtime
 
 
 LOGGER = logging.getLogger(__name__)
@@ -37,7 +38,10 @@ def create_app(
             if resolved_engine is None:
                 from app.engines.paddleocr_v6 import PaddleOCRV6Engine
 
-                resolved_engine = PaddleOCRV6Engine(resolved_settings.ocr)
+                resolved_engine = PaddleOCRV6Engine(
+                    resolved_settings.ocr,
+                    require_gpu=resolved_settings.operator_deployment.runtime.require_gpu,
+                )
             if (
                 resolved_settings.formula.enabled
                 and resolved_formula_engine is None
@@ -83,6 +87,25 @@ def create_app(
     )
     application.include_router(ocr.router)
     application.include_router(system.router)
+    install_operator_runtime(
+        application,
+        operator_code="ocr",
+        capabilities=["ocr"],
+        default_port=8866,
+        registration_enabled=(
+            resolved_settings.operator_deployment.platform.registration_enabled
+        ),
+        control_service_url=(
+            resolved_settings.operator_deployment.platform.control_service_url
+        ),
+        heartbeat_interval_seconds=(
+            resolved_settings.operator_deployment.platform.heartbeat_interval_seconds
+        ),
+        max_concurrent_requests=(
+            resolved_settings.operator_deployment.platform.max_concurrent_requests
+        ),
+        model_ready_provider=lambda: hasattr(application.state, "ocr_service"),
+    )
 
     @application.exception_handler(RequestValidationError)
     async def validation_error_handler(
@@ -98,12 +121,14 @@ def create_app(
 def run() -> None:
     settings = load_settings()
     uvicorn.run(
-        "app.main:create_app",
-        factory=True,
+        "app.main:app",
         host=settings.server.host,
         port=settings.server.port,
         workers=settings.server.workers,
     )
+
+
+app = create_app()
 
 
 def main() -> None:

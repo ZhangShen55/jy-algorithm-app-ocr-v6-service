@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
 import logging
 import math
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -16,7 +16,6 @@ from app.core.model_verification import (
 from app.core.settings import OCRSettings, parse_device, to_paddle_device
 from app.engines.base import EngineResult
 
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -26,8 +25,10 @@ class PaddleOCRV6Engine:
         settings: OCRSettings,
         pipeline_factory: Callable[..., Any] | None = None,
         paddle_module: Any | None = None,
+        require_gpu: bool = False,
     ):
         self.device = settings.device
+        self.require_gpu = require_gpu
         try:
             verify_configured_models(
                 [
@@ -105,6 +106,10 @@ class PaddleOCRV6Engine:
 
     def _validate_device(self, paddle_module: Any) -> None:
         kind, index = parse_device(self.device)
+        if self.require_gpu and kind != "cuda":
+            raise ConfigurationError(
+                "部署要求使用 GPU，但 OCR 配置不是 cuda:<index>"
+            )
         if kind == "cpu":
             return
 

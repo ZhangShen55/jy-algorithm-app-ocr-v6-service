@@ -1,6 +1,6 @@
 [application]
-name = "jy-algorithm-app-ocr-v6-service"
-version = "PP-OCRv6"
+name = "ocr"
+version = "OCR_V3.0_PP-OCRv6"
 
 [server]
 host = "0.0.0.0"
@@ -8,10 +8,9 @@ port = 8866
 workers = 1
 
 [ocr]
-# 可选值：cpu、cuda:<容器逻辑编号>；只映射一张物理 GPU 时通常使用 cuda:0
-# 暂不支持 npu:<容器逻辑编号>
+# 可选值：cpu、cuda:<容器逻辑编号>、npu:<容器逻辑编号>
 device = "cpu"
-# 以下两个参数仅在 device = "cpu" 时生效，GPU 部署可保持默认值
+# 以下两个参数仅在 device = "cpu" 时生效，GPU/NPU 部署可保持默认值
 cpu_threads = 8
 enable_mkldnn = false
 
@@ -24,7 +23,7 @@ enable_hpi = false
 # 单引擎串行推理的准入上限；保持 1 时并发请求会排队，增大不会产生多引擎并行
 max_concurrency = 1
 # 单张图片解码前允许的最大文件大小，单位：字节
-image_max_bytes = 20971520
+image_max_bytes = 52428800
 
 [ocr.detection]
 # 检测前图像缩放的边长限制；值越大越利于小字检测，但推理耗时和资源占用也越高
@@ -48,7 +47,27 @@ layout_threshold = 0.5
 [logging]
 level = "INFO"
 directory = "logs"
-# 单个应用日志文件上限，单位：MiB
-max_size_mb = 100
-# 应用日志历史文件数量；Docker JSON 日志轮转由 docker run 参数单独控制
-backup_count = 3
+# 当前实例日志文件名。
+file_name = "application.log"
+# 单个日志文件最大大小，单位：MiB。
+max_file_size_mib = 100
+# 归档日志保留天数。
+retention_days = 7
+# 是否输出到 stdout。
+stdout_enabled = true
+# 是否写入文件。
+file_enabled = true
+
+[platform]
+# 本地安全模板默认不向调度平台注册。
+registration_enabled = false
+# 仅在 registration_enabled=true 时填写 Control Service 地址。
+control_service_url = ""
+# 注册心跳间隔秒数。
+heartbeat_interval_seconds = 5
+# 单实例向平台声明的请求容量；OCR 引擎仍由 max_concurrency 独立保护。
+max_concurrent_requests = 256
+
+[runtime]
+# 本地安全模板允许在无 CUDA 环境加载配置。
+require_gpu = false

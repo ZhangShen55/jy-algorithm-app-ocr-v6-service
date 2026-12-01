@@ -32,6 +32,7 @@ RUN case "$cython" in \
 FROM ${BASE_IMAGE} AS runtime
 
 ARG PYPI_INDEX_URL
+ARG OPERATOR_REGISTRY_CLIENT_WHEEL=algorithm_operator_registry_client-0.2.0-py3-none-any.whl
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -41,8 +42,11 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY requirements.txt /tmp/requirements/
+COPY wheel/${OPERATOR_REGISTRY_CLIENT_WHEEL} /tmp/wheels/${OPERATOR_REGISTRY_CLIENT_WHEEL}
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && python -m pip install --no-deps /tmp/wheels/${OPERATOR_REGISTRY_CLIENT_WHEEL} \
     && python -m pip install \
          --no-cache-dir \
          --timeout 120 \
@@ -50,7 +54,7 @@ RUN apt-get update \
          --index-url "$PYPI_INDEX_URL" \
          -r /tmp/requirements/requirements.txt \
     && python -c "from importlib.metadata import version; actual = version('paddlepaddle-gpu'); assert actual == '3.3.0', f'基础镜像 PaddlePaddle GPU 版本错误：{actual}'" \
-    && rm -rf /tmp/requirements \
+    && rm -rf /tmp/requirements /tmp/wheels \
     && apt-get purge -y --auto-remove gcc g++ make build-essential \
     && rm -rf /usr/local/ccache-* /usr/local/bin/ccache /home/cmake-* \
     && apt-get clean \
@@ -60,11 +64,22 @@ RUN apt-get update \
 COPY --from=app-builder /build/application/app ./app
 COPY models ./models
 COPY scripts/verify_models.py /app/.build/verify_models.py
+COPY config.toml.example /app/.build/config.toml
+COPY docker/entrypoint.sh /usr/local/bin/ocr-entrypoint
 
-RUN python /app/.build/verify_models.py \
+RUN --mount=type=secret,id=ocr_model_manifest,required=true \
+    chmod 0755 /usr/local/bin/ocr-entrypoint \
+    && python /app/.build/verify_models.py \
+         --models-root /app/models \
+         --manifest /run/secrets/ocr_model_manifest \
+         --exact \
+    && install -m 0444 /run/secrets/ocr_model_manifest /app/models/manifest.sha256 \
+    && cp /app/.build/config.toml /app/config.toml \
+    && mkdir -p /app/logs \
     && python -c "import app.main; import app.engines.paddleocr_v6; import app.engines.paddle_formula; import app.services.ocr_service; import app.services.formula_service" \
+    && rm -f /app/config.toml \
     && rm -rf /app/.build
 
 EXPOSE 8866
 
-CMD ["python", "-c", "from app.main import main; main()"]
+CMD ["/usr/local/bin/ocr-entrypoint"]

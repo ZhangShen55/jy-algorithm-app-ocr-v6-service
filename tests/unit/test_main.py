@@ -13,15 +13,18 @@ def test_run_uses_server_settings(monkeypatch, settings_file):
 
     assert calls == [
         (
-            ("app.main:create_app",),
+            ("app.main:app",),
             {
-                "factory": True,
                 "host": "127.0.0.1",
                 "port": 8866,
                 "workers": 1,
             },
         )
     ]
+
+
+def test_module_exports_application():
+    assert main.app is not None
 
 
 def test_main_uses_the_same_startup_path(monkeypatch):

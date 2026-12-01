@@ -7,7 +7,8 @@
 - `config.toml.example`：宿主机配置示例；
 - `smoke_test.py`、`load_test.py` 和测试图片：验收工具。
 
-镜像标签固定为 `ocr:v6_amd`。正式配置不在镜像内，必须从宿主机只读挂载。
+镜像标签固定为 `ocr:v6_amd`。正式配置不在镜像内，必须从宿主机只读挂载。该平台镜像
+还要求每个 OCR 容器传入 `REQUIRE_GPU=true`，用于在启动阶段阻止未映射 GPU 的误部署。
 
 ## 1. 加载镜像
 
@@ -66,8 +67,8 @@ chmod 640 /opt/ocr-v6/config.toml
 
 ```toml
 [application]
-name = "jy-algorithm-app-ocr-v6-service"
-version = "PP-OCRv6"
+name = "ocr"
+version = "OCR_V3.0_PP-OCRv6"
 
 [server]
 host = "0.0.0.0"
@@ -145,6 +146,7 @@ docker run -d \
   --name ocr-v6-amd \
   --restart unless-stopped \
   --gpus '"device=2"' \
+  -e REQUIRE_GPU=true \
   -p 8866:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file \
@@ -165,6 +167,7 @@ docker run -d \
   --name ocr-v6-gpu0-1 \
   --restart unless-stopped \
   --gpus '"device=0"' \
+  -e REQUIRE_GPU=true \
   -p 127.0.0.1:8867:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
@@ -174,6 +177,7 @@ docker run -d \
   --name ocr-v6-gpu0-2 \
   --restart unless-stopped \
   --gpus '"device=0"' \
+  -e REQUIRE_GPU=true \
   -p 127.0.0.1:8868:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
@@ -192,6 +196,7 @@ docker run -d \
   --name ocr-v6-gpu1-1 \
   --restart unless-stopped \
   --gpus '"device=1"' \
+  -e REQUIRE_GPU=true \
   -p 127.0.0.1:8869:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
@@ -201,6 +206,7 @@ docker run -d \
   --name ocr-v6-gpu1-2 \
   --restart unless-stopped \
   --gpus '"device=1"' \
+  -e REQUIRE_GPU=true \
   -p 127.0.0.1:8870:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
@@ -456,6 +462,7 @@ docker run -d \
   --name ocr-v6-amd \
   --restart unless-stopped \
   --gpus '"device=2"' \
+  -e REQUIRE_GPU=true \
   -p 8866:8866 \
   -v "/opt/ocr-v6/config.toml:/app/config.toml:ro" \
   --log-driver json-file --log-opt max-size=100m --log-opt max-file=3 \
